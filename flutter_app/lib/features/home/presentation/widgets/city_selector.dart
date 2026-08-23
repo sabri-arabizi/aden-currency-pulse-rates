@@ -145,6 +145,8 @@ class CitySelector extends ConsumerWidget {
                         imageUrl.substring(imageUrl.indexOf(',') + 1),
                       ),
                       fit: BoxFit.cover,
+                      filterQuality: FilterQuality.high,
+                      gaplessPlayback: true,
                       errorBuilder: (_, __, ___) => Image.asset(
                         image,
                         fit: BoxFit.cover,
@@ -154,6 +156,8 @@ class CitySelector extends ConsumerWidget {
                   ? CachedNetworkImage(
                       imageUrl: imageUrl,
                       fit: BoxFit.cover,
+                      fadeInDuration: Duration.zero,
+                      fadeOutDuration: Duration.zero,
                       placeholder: (_, __) =>
                           const ColoredBox(color: Colors.white24),
                       errorWidget: (_, __, ___) => Image.asset(

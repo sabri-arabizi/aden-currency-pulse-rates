@@ -233,6 +233,8 @@ class _SlideItem extends StatelessWidget {
               Image.memory(
                 base64Decode(imageUrl!.substring(imageUrl!.indexOf(',') + 1)),
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.high,
+                gaplessPlayback: true,
                 errorBuilder: (_, __, ___) => Image.asset(
                   fallbackAsset,
                   fit: BoxFit.cover,
@@ -242,6 +244,9 @@ class _SlideItem extends StatelessWidget {
               CachedNetworkImage(
                 imageUrl: imageUrl!,
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.high,
+                fadeInDuration: Duration.zero,
+                fadeOutDuration: Duration.zero,
                 placeholder: (_, __) => Container(
                   color: accent.withValues(alpha: 0.45),
                 ),
