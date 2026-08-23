@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -208,6 +209,7 @@ class _SlideItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasRemote = imageUrl != null && imageUrl!.trim().isNotEmpty;
+    final isBase64 = hasRemote && imageUrl!.startsWith('data:image/');
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
@@ -227,10 +229,24 @@ class _SlideItem extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             // صورة المدينة (سحابية أو محلية احتياطية).
-            if (hasRemote)
+            if (isBase64)
+              Image.memory(
+                base64Decode(imageUrl!.substring(imageUrl!.indexOf(',') + 1)),
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.high,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => Image.asset(
+                  fallbackAsset,
+                  fit: BoxFit.cover,
+                ),
+              )
+            else if (hasRemote)
               CachedNetworkImage(
                 imageUrl: imageUrl!,
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.high,
+                fadeInDuration: Duration.zero,
+                fadeOutDuration: Duration.zero,
                 placeholder: (_, __) => Container(
                   color: accent.withValues(alpha: 0.45),
                 ),

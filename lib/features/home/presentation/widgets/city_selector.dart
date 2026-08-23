@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -111,6 +113,7 @@ class CitySelector extends ConsumerWidget {
     required double labelSize,
   }) {
     final hasRemote = imageUrl != null && imageUrl.trim().isNotEmpty;
+    final isBase64 = hasRemote && imageUrl.startsWith('data:image/');
     return GestureDetector(
       onTap: () {
         ref.read(selectedCityProvider.notifier).select(city);
@@ -136,10 +139,25 @@ class CitySelector extends ConsumerWidget {
                 ],
               ),
               clipBehavior: Clip.antiAlias,
-              child: hasRemote
+              child: isBase64
+                  ? Image.memory(
+                      base64Decode(
+                        imageUrl.substring(imageUrl.indexOf(',') + 1),
+                      ),
+                      fit: BoxFit.cover,
+                      filterQuality: FilterQuality.high,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, __, ___) => Image.asset(
+                        image,
+                        fit: BoxFit.cover,
+                      ),
+                    )
+                  : hasRemote
                   ? CachedNetworkImage(
                       imageUrl: imageUrl,
                       fit: BoxFit.cover,
+                      fadeInDuration: Duration.zero,
+                      fadeOutDuration: Duration.zero,
                       placeholder: (_, __) =>
                           const ColoredBox(color: Colors.white24),
                       errorWidget: (_, __, ___) => Image.asset(
