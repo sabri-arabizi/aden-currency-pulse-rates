@@ -2,7 +2,7 @@ apply plugin: 'com.android.application'
 
 android {
     ndkVersion '17'
-    buildToolsVersion '34.0.0'
+    buildToolsVersion '36.0.0'
     namespace "com.adenrates.currencyapp"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
