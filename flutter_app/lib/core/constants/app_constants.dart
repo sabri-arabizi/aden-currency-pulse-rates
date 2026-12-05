@@ -1,6 +1,8 @@
 /// ثوابت عامة للتطبيق: المدن، مفاتيح التخزين، ترتيب العملات، أنواع الذهب.
 library;
 
+import 'package:flutter/foundation.dart';
+
 class AppConstants {
   AppConstants._();
 
@@ -12,14 +14,20 @@ class AppConstants {
   static const String languageKey = 'app-language';
   static const String goldLastUpdateKeyPrefix = 'gold_prices_last_update';
 
-  // معرّفات Unity Ads (من تطبيق Capacitor الأصلي: MainActivity.java)
+  // معرّفات Unity Ads (مطابقة للوحة تحكم Unity Ads)
   static const String unityGameId = '5967793';
   static const String unityBannerPlacement = 'Banner_Android';
   static const String unityInterstitialPlacement = 'Interstitial_Android';
   static const String unityRewardedPlacement = 'Rewarded_Android';
 
-  /// وضع الاختبار في Unity Ads (مطابق للتطبيق الأصلي: testMode = true).
-  static const bool unityTestMode = false;
+  /// وضع الاختبار في Unity Ads: true أثناء التطوير (Debug)، وfalse تلقائياً في الإنتاج (Release).
+  static const bool unityTestMode = kDebugMode;
+
+  /// الحد الزمني بين كل إعلان بيني وآخر (دقيقتان) لعدم إزعاج المستخدم.
+  static const Duration interstitialCooldown = Duration(minutes: 2);
+
+  /// عدد التفاعلات الحقيقية المطلوبة بين كل إعلان بيني وآخر بعد الإعلان الأول.
+  static const int interstitialInteractionInterval = 3;
 
   /// أولوية ترتيب العملات: SAR ثم USD ثم AED ثم EGP ثم الباقي أبجدياً.
   static const Map<String, int> currencyPriority = {

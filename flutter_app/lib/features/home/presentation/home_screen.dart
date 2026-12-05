@@ -23,9 +23,6 @@ class HomeScreen extends ConsumerWidget {
     final language = ref.watch(languageProvider);
     final selectedCity = ref.watch(selectedCityProvider);
 
-    // ودجت البانر (null على المنصات غير المدعومة).
-    final banner = ref.read(adsServiceProvider).bannerAdWidget();
-
     return Container(
       decoration: const BoxDecoration(gradient: AppColors.backgroundGradient),
       child: Scaffold(
@@ -71,11 +68,11 @@ class HomeScreen extends ConsumerWidget {
             ),
           ),
         ),
-        // شريط التنقل السفلي (+ البانر عند توفره).
+        // شريط التنقل السفلي (+ إعلان البانر المستقل فوقه بدون تداخل).
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (banner != null) SizedBox(height: 60, child: banner),
+            const UnityBannerAdWidget(),
             _BottomNav(language: language),
           ],
         ),

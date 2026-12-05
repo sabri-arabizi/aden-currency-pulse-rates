@@ -48,8 +48,10 @@ class ManualRefreshController extends Notifier<bool> {
       return const RefreshSummary(results: []);
     }
 
-    // إظهار إعلان بمكافأة — لا ننتظره ولا نسمح له بإيقاف التحديث.
-    unawaited(ref.read(adsServiceProvider).showRewarded());
+    // عرض الإعلان البيني الجاهز عند التحديث اليدوي (لا يعطل التحديث إن لم يكن جاهزاً).
+    unawaited(
+      ref.read(adsServiceProvider).showInterstitial(trigger: 'manual_refresh'),
+    );
 
     state = true;
     final ds = ref.read(refreshRemoteDsProvider);

@@ -73,8 +73,9 @@ class _CurrencyTabsState extends ConsumerState<CurrencyTabs> {
                     Color(0xFFEAB308),
                     Color(0xFFF97316)
                   ],
-                  onTap: () =>
-                      ref.read(adsServiceProvider).showInterstitial(),
+                  onTap: () => ref
+                      .read(adsServiceProvider)
+                      .showInterstitial(trigger: 'tab_gold'),
                 ),
                 _tabButton(
                   index: 2,
@@ -84,6 +85,9 @@ class _CurrencyTabsState extends ConsumerState<CurrencyTabs> {
                     Color(0xFF3B82F6),
                     Color(0xFF6366F1)
                   ],
+                  onTap: () => ref
+                      .read(adsServiceProvider)
+                      .showInterstitial(trigger: 'tab_converter'),
                 ),
               ],
             ),

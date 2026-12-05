@@ -116,9 +116,12 @@ class CitySelector extends ConsumerWidget {
     final isBase64 = hasRemote && imageUrl.startsWith('data:image/');
     return GestureDetector(
       onTap: () {
+        final previousCity = ref.read(selectedCityProvider);
         ref.read(selectedCityProvider.notifier).select(city);
-        // إظهار البانر عند اختيار المدينة (مطابق للأصل).
-        ref.read(adsServiceProvider).showBanner();
+        // عرض الإعلان البيني عند التبديل الفعلي بين عدن وصنعاء (مع احترام Cooldown).
+        if (previousCity != city) {
+          ref.read(adsServiceProvider).showInterstitial(trigger: 'switch_city');
+        }
       },
       child: AnimatedScale(
         scale: selected ? 1.1 : 1.0,
