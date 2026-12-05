@@ -12,20 +12,14 @@ const SanaaCurrencyCards = ({ rates, language }: SanaaCurrencyCardsProps) => {
   const formatPrice = (price: number, currencyCode: string) => {
     if (currencyCode === 'USD') {
       return new Intl.NumberFormat('en-US', {
-        minimumFractionDigits: 2,
+        minimumFractionDigits: 0,
         maximumFractionDigits: 4
       }).format(price);
-    } else if (currencyCode === 'SAR') {
-      return new Intl.NumberFormat('en-US', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 2
-      }).format(price);
-    } else {
-      return new Intl.NumberFormat('en-US', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 2
-      }).format(price);
     }
+    return new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2
+    }).format(price);
   };
 
   const getCurrencyGradient = (currencyCode: string) => {

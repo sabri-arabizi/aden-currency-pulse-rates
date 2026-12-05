@@ -140,16 +140,13 @@ serve(async (req) => {
         .eq('city', 'عدن')
         .single()
       
-      if (usdData) {
-        // الدرهم إلى الدولار تقريباً 3.67، لذلك الدرهم إلى الريال = الدولار إلى الريال / 3.67
-        aedBuyPrice = Math.round(usdData.buy_price / 3.67)
-        aedSellPrice = Math.round(usdData.sell_price / 3.67)
+      if (usdData && usdData.buy_price >= 400 && usdData.sell_price >= 400) {
+        // الدرهم إلى الدولار تقريباً 3.6725، لذلك الدرهم إلى الريال = الدولار إلى الريال / 3.6725
+        aedBuyPrice = Math.round(usdData.buy_price / 3.6725)
+        aedSellPrice = Math.round(usdData.sell_price / 3.6725)
         sourceUrl = 'calculated from USD rates'
       } else {
-        // أسعار افتراضية
-        aedBuyPrice = 690
-        aedSellPrice = 694
-        sourceUrl = 'default values'
+        throw new Error('No valid AED source or USD reference rate available')
       }
     }
 

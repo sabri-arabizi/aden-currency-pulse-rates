@@ -38,6 +38,8 @@ const CurrencyConverter = ({ rates, language }: CurrencyConverterProps) => {
     }
 
     const inputAmount = parseFloat(amount);
+    const formatClean = (val: number, maxDecimals: number) =>
+      val.toFixed(maxDecimals).replace(/\.?0+$/, '');
     
     if (fromCurrency === 'YER' && toCurrency !== 'YER') {
       // Convert from YER to foreign currency
@@ -45,7 +47,7 @@ const CurrencyConverter = ({ rates, language }: CurrencyConverterProps) => {
       if (targetRate) {
         const rate = conversionType === 'buy' ? targetRate.buy_price : targetRate.sell_price;
         const convertedAmount = inputAmount / rate;
-        setResult(`${convertedAmount.toFixed(4)} ${toCurrency}`);
+        setResult(`${formatClean(convertedAmount, 4)} ${toCurrency}`);
       }
     } else if (fromCurrency !== 'YER' && toCurrency === 'YER') {
       // Convert from foreign currency to YER
@@ -53,7 +55,7 @@ const CurrencyConverter = ({ rates, language }: CurrencyConverterProps) => {
       if (sourceRate) {
         const rate = conversionType === 'buy' ? sourceRate.buy_price : sourceRate.sell_price;
         const convertedAmount = inputAmount * rate;
-        setResult(`${convertedAmount.toFixed(2)} YER`);
+        setResult(`${formatClean(convertedAmount, 2)} YER`);
       }
     } else if (fromCurrency !== 'YER' && toCurrency !== 'YER') {
       // Convert between two foreign currencies via YER
@@ -63,10 +65,10 @@ const CurrencyConverter = ({ rates, language }: CurrencyConverterProps) => {
       if (sourceRate && targetRate) {
         const sourceToYer = inputAmount * (conversionType === 'buy' ? sourceRate.buy_price : sourceRate.sell_price);
         const yerToTarget = sourceToYer / (conversionType === 'buy' ? targetRate.buy_price : targetRate.sell_price);
-        setResult(`${yerToTarget.toFixed(4)} ${toCurrency}`);
+        setResult(`${formatClean(yerToTarget, 4)} ${toCurrency}`);
       }
     } else {
-      setResult(`${inputAmount.toFixed(2)} ${toCurrency}`);
+      setResult(`${formatClean(inputAmount, 2)} ${toCurrency}`);
     }
   };
 

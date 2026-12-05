@@ -54,13 +54,18 @@ ConversionResult convertCurrency({
     return null;
   }
 
+  String formatCleanNumber(double value, int maxDecimals) {
+    final fixed = value.toStringAsFixed(maxDecimals);
+    return fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
   if (fromCurrency == 'YER' && toCurrency != 'YER') {
     // من الريال اليمني إلى عملة أجنبية.
     final target = findRate(toCurrency);
     if (target == null) return ConversionResult.error();
     final converted = inputAmount / rateOf(target);
     return ConversionResult.success(
-        '${converted.toStringAsFixed(4)} $toCurrency');
+        '${formatCleanNumber(converted, 4)} $toCurrency');
   }
 
   if (fromCurrency != 'YER' && toCurrency == 'YER') {
@@ -69,7 +74,7 @@ ConversionResult convertCurrency({
     if (source == null) return ConversionResult.error();
     final converted = inputAmount * rateOf(source);
     return ConversionResult.success(
-        '${converted.toStringAsFixed(2)} YER');
+        '${formatCleanNumber(converted, 2)} YER');
   }
 
   if (fromCurrency != 'YER' && toCurrency != 'YER') {
@@ -80,10 +85,10 @@ ConversionResult convertCurrency({
     final sourceToYer = inputAmount * rateOf(source);
     final yerToTarget = sourceToYer / rateOf(target);
     return ConversionResult.success(
-        '${yerToTarget.toStringAsFixed(4)} $toCurrency');
+        '${formatCleanNumber(yerToTarget, 4)} $toCurrency');
   }
 
   // نفس العملة (YER ← YER).
   return ConversionResult.success(
-      '${inputAmount.toStringAsFixed(2)} $toCurrency');
+      '${formatCleanNumber(inputAmount, 2)} $toCurrency');
 }

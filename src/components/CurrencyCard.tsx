@@ -14,32 +14,17 @@ export const CurrencyCard = ({
     return ['SAR', 'USD', 'AED', 'EGP'].includes(currencyCode);
   };
   const formatPrice = (price: number) => {
-    // تحسين عرض الأرقام مع دعم محسن للخانات العشرية
+    // حذف الأصفار العشرية الزائدة (.00) مع إبقاء الكسور الحقيقية
     if (rate.currency_code === 'USD') {
-      // عرض 4 خانات عشرية للدولار الأمريكي مع إزالة الأصفار غير الضرورية
       return new Intl.NumberFormat('en-US', {
-        minimumFractionDigits: 2,
+        minimumFractionDigits: 0,
         maximumFractionDigits: 4
       }).format(price);
-    } else if (rate.currency_code === 'SAR') {
-      // عرض خانتين عشريتين للريال السعودي مع إزالة الأصفار غير الضرورية
-      return new Intl.NumberFormat('en-US', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 2
-      }).format(price);
-    } else if (rate.currency_code === 'EGP') {
-      // عرض خانتين عشريتين للجنيه المصري مع دقة عالية
-      return new Intl.NumberFormat('en-US', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-      }).format(price);
-    } else {
-      // عرض خانتين عشريتين للعملات الأخرى
-      return new Intl.NumberFormat('en-US', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 2
-      }).format(price);
     }
+    return new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2
+    }).format(price);
   };
   const getCurrencyGradient = (currencyCode: string) => {
     const gradients = {
@@ -65,8 +50,8 @@ export const CurrencyCard = ({
   };
   const getCurrencySourceInfo = (currencyCode: string) => {
     const sources = {
-      'SAR': 'ye-rial.com/aden',
-      'USD': 'ye-rial.com/aden',
+      'SAR': 'ye-rial.com/currencies/aden',
+      'USD': 'ye-rial.com/currencies/aden',
       'AED': 'almashhadalaraby.com',
       'EGP': '2dec.net'
     };

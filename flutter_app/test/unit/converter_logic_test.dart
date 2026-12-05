@@ -39,7 +39,7 @@ void main() {
         useBuyRate: true,
         rates: rates,
       );
-      expect(result.text, '2.0000 USD');
+      expect(result.text, '2 USD');
     });
 
     test('أجنبية إلى YER: ضرب في السعر (خانتان)', () {
@@ -50,7 +50,7 @@ void main() {
         useBuyRate: false, // سعر البيع 535
         rates: rates,
       );
-      expect(result.text, '1070.00 YER');
+      expect(result.text, '1070 YER');
     });
 
     test('بين عملتين أجنبيتين عبر YER', () {
@@ -73,7 +73,7 @@ void main() {
         useBuyRate: true,
         rates: rates,
       );
-      expect(result.text, '100.00 YER');
+      expect(result.text, '100 YER');
     });
 
     test('عملة غير موجودة في الأسعار', () {

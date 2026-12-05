@@ -1,43 +1,34 @@
 import 'package:intl/intl.dart';
 
-// قواعد تنسيق أرقام العملات، مطابقة حرفياً لتطبيق الويب
-// (CurrencyCard.tsx / SanaaCurrencyCards.tsx).
+// قواعد تنسيق أرقام العملات بدون أي أصفار عشرية زائدة (.00):
 //
-// - USD: من 2 إلى 4 خانات عشرية.
-// - SAR: من 0 إلى 2 خانتين.
-// - EGP: خانتان عشريتان بالضبط (في بطاقة عدن فقط).
-// - غيرها: من 0 إلى 2 خانتين.
+// - USD: حتى 4 خانات عشرية عند وجود كسور، وحذف الأصفار العشرية المنتهية بـ .00
+//   (مثال: 1625.00 -> 1,625 | 530.50 -> 530.5 | 530.1234 -> 530.1234).
+// - SAR و EGP وبقية العملات: حتى خانتين عشريتين مع حذف .00 والأصفار الزائدة
+//   (مثال: 425.00 -> 425 | 139.80 -> 139.8 | 79.24 -> 79.24).
 
-String _format(double price, int minDigits, int maxDigits) {
-  final format = NumberFormat('#,##0.0#', 'en-US')
-    ..minimumFractionDigits = minDigits
+String _formatClean(double price, int maxDigits) {
+  final format = NumberFormat('#,##0', 'en-US')
+    ..minimumFractionDigits = 0
     ..maximumFractionDigits = maxDigits;
   return format.format(price);
 }
 
-/// تنسيق السعر في بطاقات عدن (CurrencyCard.tsx):
-/// USD بـ 2-4 خانات، EGP بخانتين ثابتتين، SAR وغيرها بـ 0-2.
+/// تنسيق السعر في بطاقات عدن مع حذف الأصفار العشرية الزائدة (.00).
 String formatCurrencyPrice(double price, String currencyCode) {
-  switch (currencyCode) {
-    case 'USD':
-      return _format(price, 2, 4);
-    case 'EGP':
-      return _format(price, 2, 2);
-    case 'SAR':
-    default:
-      return _format(price, 0, 2);
+  if (currencyCode == 'USD') {
+    return _formatClean(price, 4);
   }
+  return _formatClean(price, 2);
 }
 
-/// تنسيق السعر في بطاقات صنعاء (SanaaCurrencyCards.tsx):
-/// USD بـ 2-4 خانات، الباقي بـ 0-2 (بدون قاعدة خاصة لـ EGP).
+/// تنسيق السعر في بطاقات صنعاء مع حذف الأصفار العشرية الزائدة (.00).
 String formatSanaaCurrencyPrice(double price, String currencyCode) {
   if (currencyCode == 'USD') {
-    return _format(price, 2, 4);
+    return _formatClean(price, 4);
   }
-  return _format(price, 0, 2);
+  return _formatClean(price, 2);
 }
 
-/// تنسيق سعر الذهب بالفواصل (مثل toLocaleString في الويب).
-String formatGoldPrice(double price) =>
-    NumberFormat('#,##0.##', 'en-US').format(price);
+/// تنسيق سعر الذهب بالفواصل مع حذف الأصفار العشرية الزائدة (.00).
+String formatGoldPrice(double price) => _formatClean(price, 2);

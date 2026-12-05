@@ -1,10 +1,174 @@
-
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+}
+
+interface RatePair {
+  buy: number
+  sell: number
+  method: string
+}
+
+const TARGET_URL = 'https://ye-rial.com/currencies/aden/'
+
+// نطاقات منطقية للتحقق من صحة أسعار عدن ومنع حفظ أي قيم مشوهة (مثل 2.00 أو 2026)
+const ADEN_RANGES: Record<'SAR' | 'USD', { min: number; max: number }> = {
+  SAR: { min: 100, max: 2000 },
+  USD: { min: 400, max: 6000 },
+}
+
+/** تنظيف الرقم وتحويل الأرقام العربية وحذف الأصفار العشرية الزائدة (.00) */
+function cleanAndParseNumber(numStr: string | number | null | undefined): number {
+  if (typeof numStr === 'number') {
+    return Number.isFinite(numStr) ? Math.round(numStr * 100) / 100 : 0
+  }
+  if (!numStr) return 0
+
+  const normalized = String(numStr)
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
+    .replace(/[٫]/g, '.')
+    .replace(/[,،\s]/g, '')
+    .trim()
+
+  const value = parseFloat(normalized)
+  if (!Number.isFinite(value)) return 0
+  return Math.round(value * 100) / 100
+}
+
+/** التحقق من منطقية سعر الشراء والبيع ونسبة الهامش */
+function isValidAdenRate(code: 'SAR' | 'USD', buy: number, sell: number): boolean {
+  const range = ADEN_RANGES[code]
+  if (!Number.isFinite(buy) || !Number.isFinite(sell)) return false
+  if (buy < range.min || buy > range.max) return false
+  if (sell < range.min || sell > range.max) return false
+  if (buy > sell) return false
+  // الهامش الحقيقي لا يتجاوز 25% بين الشراء والبيع
+  if ((sell - buy) / buy > 0.25) return false
+  return true
+}
+
+/**
+ * الطبقة 1 (الأساسية): استخراج الأسعار من بطاقات ye-rial.com الدلالية (yr-quote-tile)
+ * حيث يحمل كل من سعر الشراء والبيع عنصر <data value="..."> داخل yr-num--buy و yr-num--sell.
+ */
+function extractFromQuoteTiles(html: string): Partial<Record<'SAR' | 'USD', RatePair>> {
+  const result: Partial<Record<'SAR' | 'USD', RatePair>> = {}
+  const tiles = html.split(/<div[^>]*class=["'][^"']*yr-quote-tile[^"']*["'][^>]*>/i).slice(1)
+
+  for (const rawTile of tiles) {
+    // قصر الفحص على البطاقة الحالية فقط
+    const tile = rawTile.slice(0, 3500)
+
+    let code: 'SAR' | 'USD' | null = null
+    if (
+      /href=["'][^"']*\/currencies\/aden\/sar\/?["']/i.test(tile) ||
+      />\s*SAR\s*\/\s*YER-A\s*</i.test(tile) ||
+      /class=["'][^"']*yr-inst-name[^"']*["'][^>]*>\s*الريال\s+السعودي\s*</i.test(tile)
+    ) {
+      code = 'SAR'
+    } else if (
+      /href=["'][^"']*\/currencies\/aden\/usd\/?["']/i.test(tile) ||
+      />\s*USD\s*\/\s*YER-A\s*</i.test(tile) ||
+      /class=["'][^"']*yr-inst-name[^"']*["'][^>]*>\s*الدولار\s+الأمريكي\s*</i.test(tile)
+    ) {
+      code = 'USD'
+    }
+
+    if (!code || result[code]) continue
+
+    const buyMatch =
+      tile.match(/yr-num--buy[^>]*>[\s\S]*?<data[^>]*value=["']([^"']+)["']/i) ||
+      tile.match(/yr-price-cell--buy[\s\S]{0,400}?<data[^>]*value=["']([^"']+)["']/i) ||
+      tile.match(/yr-num--buy[^>]*>\s*(?:<[^>]+>)*\s*([0-9٠-٩,.]+)/i)
+
+    const sellMatch =
+      tile.match(/yr-num--sell[^>]*>[\s\S]*?<data[^>]*value=["']([^"']+)["']/i) ||
+      tile.match(/yr-price-cell--sell[\s\S]{0,400}?<data[^>]*value=["']([^"']+)["']/i) ||
+      tile.match(/yr-num--sell[^>]*>\s*(?:<[^>]+>)*\s*([0-9٠-٩,.]+)/i)
+
+    if (buyMatch?.[1] && sellMatch?.[1]) {
+      const buy = cleanAndParseNumber(buyMatch[1])
+      const sell = cleanAndParseNumber(sellMatch[1])
+      if (isValidAdenRate(code, buy, sell)) {
+        result[code] = { buy, sell, method: 'html-quote-tile' }
+      }
+    }
+  }
+
+  return result
+}
+
+/**
+ * الطبقة 2 (الاحتياطية): استخراج الأسعار من البيانات المهيكلة JSON-LD (ExchangeRateSpecification)
+ * الموجودة داخل <script type="application/ld+json"> في صفحة الموقع.
+ */
+function extractFromJsonLd(html: string): Partial<Record<'SAR' | 'USD', RatePair>> {
+  const result: Partial<Record<'SAR' | 'USD', RatePair>> = {}
+  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+
+  const visit = (node: unknown) => {
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item)
+      return
+    }
+
+    const obj = node as Record<string, unknown>
+    if (obj['@type'] === 'ExchangeRateSpecification') {
+      const currency = String(obj['currency'] ?? '').toUpperCase()
+      const identifier = String(obj['identifier'] ?? '').toUpperCase()
+      const url = String(obj['url'] ?? '').toLowerCase()
+
+      // التأكد أنه يخص عدن (YER-A أو /aden/)
+      const isAden = identifier.includes('YER-A') || url.includes('/aden/')
+      if (isAden && (currency === 'SAR' || currency === 'USD') && !result[currency]) {
+        let buy = 0
+        let sell = 0
+
+        // أولاً: من نص الوصف الدقيق (شراء: X، بيع: Y)
+        const desc = String(obj['disambiguatingDescription'] ?? '')
+        const descMatch = desc.match(/شراء:\s*([0-9٠-٩,.]+)[\s،,]+بيع:\s*([0-9٠-٩,.]+)/)
+        if (descMatch?.[1] && descMatch?.[2]) {
+          buy = cleanAndParseNumber(descMatch[1])
+          sell = cleanAndParseNumber(descMatch[2])
+        }
+
+        // ثانياً: من currentExchangeRate.price (البيع) - exchangeRateSpread.value (الهامش)
+        if (!isValidAdenRate(currency, buy, sell)) {
+          const currentRate = obj['currentExchangeRate'] as Record<string, unknown> | undefined
+          const spreadObj = obj['exchangeRateSpread'] as Record<string, unknown> | undefined
+          const sellVal = cleanAndParseNumber(currentRate?.['price'] as number | string | undefined)
+          const spreadVal = cleanAndParseNumber(spreadObj?.['value'] as number | string | undefined)
+          if (sellVal > 0 && spreadVal >= 0) {
+            sell = sellVal
+            buy = cleanAndParseNumber(sellVal - spreadVal)
+          }
+        }
+
+        if (isValidAdenRate(currency, buy, sell)) {
+          result[currency] = { buy, sell, method: 'json-ld' }
+        }
+      }
+    }
+
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === 'object') visit(val)
+    }
+  }
+
+  for (const match of html.matchAll(scriptRegex)) {
+    try {
+      const parsed = JSON.parse(match[1].trim())
+      visit(parsed)
+    } catch {
+      // تجاهل أي كتلة JSON-LD غير صالحة
+    }
+  }
+
+  return result
 }
 
 serve(async (req) => {
@@ -18,21 +182,17 @@ serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     )
 
-    console.log('🚀 بدء تحديث أسعار SAR و USD المحسن من ye-rial.com/aden')
+    console.log(`🚀 بدء تحديث أسعار SAR و USD لعدن من ${TARGET_URL}`)
 
-    // جلب البيانات من الموقع مع headers محسنة
-    const response = await fetch('https://ye-rial.com/aden/', {
+    const response = await fetch(TARGET_URL, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-        'Accept-Language': 'ar,en-US;q=0.5',
-        'Accept-Encoding': 'gzip, deflate, br',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'ar,en-US;q=0.8',
         'Cache-Control': 'no-cache',
         'Pragma': 'no-cache',
         'Referer': 'https://ye-rial.com/',
-        'Connection': 'keep-alive',
-        'Upgrade-Insecure-Requests': '1'
-      }
+      },
     })
 
     if (!response.ok) {
@@ -40,179 +200,93 @@ serve(async (req) => {
     }
 
     const html = await response.text()
-    console.log('✅ تم جلب HTML بنجاح، بدء التحليل المحسن للأسعار...')
+    console.log(`✅ تم جلب HTML بنجاح (${html.length} حرف)، بدء الاستخراج الدقيق...`)
 
-    // دالة تنظيف وتحويل الأرقام مع دعم الخانات العشرية
-    const cleanAndParseNumber = (numStr: string): number => {
-      if (!numStr) return 0;
-      
-      // تحويل الأرقام العربية إلى إنجليزية
-      const arabicToEnglish = numStr
-        .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d).toString())
-        .replace(/[,،]/g, '') // إزالة الفواصل
-        .replace(/\s+/g, '') // إزالة المسافات
-        .trim();
-      
-      const number = parseFloat(arabicToEnglish);
-      return isNaN(number) ? 0 : number;
-    };
+    const tileRates = extractFromQuoteTiles(html)
+    const jsonLdRates = extractFromJsonLd(html)
 
-    // البحث المحسن عن أسعار الريال السعودي مع دعم الجداول والنماذج المختلفة
-    const sarPatterns = [
-      // البحث في الجداول المنظمة
-      /<tr[^>]*>[\s\S]*?(?:ريال\s*سعودي|سعودي|SAR)[\s\S]*?<td[^>]*>\s*(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*<\/td>\s*<td[^>]*>\s*(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*<\/td>[\s\S]*?<\/tr>/gi,
-      
-      // البحث في divs أو spans
-      /<div[^>]*>[\s\S]*?(?:ريال\s*سعودي|سعودي|SAR)[\s\S]*?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*[\s\S]*?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*[\s\S]*?<\/div>/gi,
-      
-      // البحث العام مع كلمات الشراء والبيع
-      /(?:ريال\s*سعودي|سعودي|SAR)[\s\S]{0,100}?شراء[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)[\s\S]{0,100}?بيع[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)/gi,
-      
-      // البحث المعكوس للشراء والبيع
-      /(?:ريال\s*سعودي|سعودي|SAR)[\s\S]{0,100}?بيع[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)[\s\S]{0,100}?شراء[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)/gi
-    ];
+    const sarRate = tileRates.SAR ?? jsonLdRates.SAR ?? null
+    const usdRate = tileRates.USD ?? jsonLdRates.USD ?? null
 
-    // البحث المحسن عن أسعار الدولار الأمريكي
-    const usdPatterns = [
-      // البحث في الجداول المنظمة
-      /<tr[^>]*>[\s\S]*?(?:دولار\s*أمريكي|دولار|USD)[\s\S]*?<td[^>]*>\s*(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*<\/td>\s*<td[^>]*>\s*(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*<\/td>[\s\S]*?<\/tr>/gi,
-      
-      // البحث في divs أو spans  
-      /<div[^>]*>[\s\S]*?(?:دولار\s*أمريكي|دولار|USD)[\s\S]*?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*[\s\S]*?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)\s*[\s\S]*?<\/div>/gi,
-      
-      // البحث العام مع كلمات الشراء والبيع
-      /(?:دولار\s*أمريكي|دولار|USD)[\s\S]{0,100}?شراء[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)[\s\S]{0,100}?بيع[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)/gi,
-      
-      // البحث المعكوس للشراء والبيع
-      /(?:دولار\s*أمريكي|دولار|USD)[\s\S]{0,100}?بيع[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)[\s\S]{0,100}?شراء[\s\S]{0,50}?(\d+(?:[,.]?\d+)*(?:\.\d{1,4})?)/gi
-    ];
+    const updates: string[] = []
 
-    let sarBuyPrice = 0, sarSellPrice = 0;
-    let usdBuyPrice = 0, usdSellPrice = 0;
+    // تحديث عدن فقط (لا نلمس أسعار صنعاء أبداً؛ لصنعاء دالتها الخاصة ye-rial.com/currencies/sanaa/)
+    if (sarRate) {
+      console.log(`🏦 SAR (عدن) [${sarRate.method}]: شراء ${sarRate.buy}, بيع ${sarRate.sell}`)
+      const { error } = await supabaseClient
+        .from('exchange_rates')
+        .update({
+          buy_price: sarRate.buy,
+          sell_price: sarRate.sell,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('currency_code', 'SAR')
+        .eq('city', 'عدن')
 
-    // البحث عن أسعار الريال السعودي
-    for (const pattern of sarPatterns) {
-      const matches = [...html.matchAll(pattern)];
-      for (const match of matches) {
-        if (match && match[1] && match[2]) {
-          const price1 = cleanAndParseNumber(match[1]);
-          const price2 = cleanAndParseNumber(match[2]);
-          
-          if (price1 > 0 && price2 > 0 && price1 < 1000 && price2 < 1000) {
-            // تحديد أيهما الشراء وأيهما البيع (عادة الشراء أقل من البيع)
-            sarBuyPrice = Math.min(price1, price2);
-            sarSellPrice = Math.max(price1, price2);
-            console.log(`🏦 تم العثور على أسعار SAR: شراء ${sarBuyPrice}, بيع ${sarSellPrice}`);
-            break;
-          }
-        }
-      }
-      if (sarBuyPrice > 0 && sarSellPrice > 0) break;
-    }
-
-    // البحث عن أسعار الدولار الأمريكي
-    for (const pattern of usdPatterns) {
-      const matches = [...html.matchAll(pattern)];
-      for (const match of matches) {
-        if (match && match[1] && match[2]) {
-          const price1 = cleanAndParseNumber(match[1]);
-          const price2 = cleanAndParseNumber(match[2]);
-          
-          if (price1 > 0 && price2 > 0 && price1 < 10000 && price2 < 10000) {
-            // تحديد أيهما الشراء وأيهما البيع (عادة الشراء أقل من البيع)
-            usdBuyPrice = Math.min(price1, price2);
-            usdSellPrice = Math.max(price1, price2);
-            console.log(`💵 تم العثور على أسعار USD: شراء ${usdBuyPrice}, بيع ${usdSellPrice}`);
-            break;
-          }
-        }
-      }
-      if (usdBuyPrice > 0 && usdSellPrice > 0) break;
-    }
-
-    const updates = [];
-
-    // تحديث الريال السعودي إذا تم العثور على الأسعار
-    if (sarBuyPrice > 0 && sarSellPrice > 0) {
-      for (const city of ['عدن', 'صنعاء']) {
-        const { error } = await supabaseClient
-          .from('exchange_rates')
-          .update({
-            buy_price: sarBuyPrice,
-            sell_price: sarSellPrice,
-            updated_at: new Date().toISOString()
-          })
-          .eq('currency_code', 'SAR')
-          .eq('city', city);
-
-        if (error) {
-          console.error(`❌ خطأ في تحديث SAR لـ ${city}:`, error);
-        } else {
-          console.log(`✅ تم تحديث SAR بنجاح لـ ${city}`);
-          updates.push(`SAR-${city}`);
-        }
+      if (error) {
+        console.error('❌ خطأ في تحديث SAR لعدن:', error)
+      } else {
+        console.log('✅ تم تحديث SAR بنجاح لعدن')
+        updates.push('SAR-عدن')
       }
     } else {
-      console.log('⚠️ لم يتم العثور على أسعار SAR صحيحة');
+      console.error('⚠️ تعذّر استخراج سعر SAR صحيح لعدن — تم الحفاظ على السعر السابق دون تخريب')
     }
 
-    // تحديث الدولار الأمريكي إذا تم العثور على الأسعار
-    if (usdBuyPrice > 0 && usdSellPrice > 0) {
-      for (const city of ['عدن', 'صنعاء']) {
-        const { error } = await supabaseClient
-          .from('exchange_rates')
-          .update({
-            buy_price: usdBuyPrice,
-            sell_price: usdSellPrice,
-            updated_at: new Date().toISOString()
-          })
-          .eq('currency_code', 'USD')
-          .eq('city', city);
+    if (usdRate) {
+      console.log(`💵 USD (عدن) [${usdRate.method}]: شراء ${usdRate.buy}, بيع ${usdRate.sell}`)
+      const { error } = await supabaseClient
+        .from('exchange_rates')
+        .update({
+          buy_price: usdRate.buy,
+          sell_price: usdRate.sell,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('currency_code', 'USD')
+        .eq('city', 'عدن')
 
-        if (error) {
-          console.error(`❌ خطأ في تحديث USD لـ ${city}:`, error);
-        } else {
-          console.log(`✅ تم تحديث USD بنجاح لـ ${city}`);
-          updates.push(`USD-${city}`);
-        }
+      if (error) {
+        console.error('❌ خطأ في تحديث USD لعدن:', error)
+      } else {
+        console.log('✅ تم تحديث USD بنجاح لعدن')
+        updates.push('USD-عدن')
       }
     } else {
-      console.log('⚠️ لم يتم العثور على أسعار USD صحيحة');
+      console.error('⚠️ تعذّر استخراج سعر USD صحيح لعدن — تم الحفاظ على السعر السابق دون تخريب')
     }
-
-    // أسعار الذهب يتم تحديثها يدوياً فقط من قبل المستخدم
-    console.log('ℹ️ أسعار الذهب في عدن وصنعاء يتم تحديثها يدوياً فقط')
 
     return new Response(
-      JSON.stringify({ 
-        success: true,
-        message: 'تم تحديث أسعار SAR و USD المحسن بنجاح',
-        updates: updates,
+      JSON.stringify({
+        success: updates.length > 0,
+        message: updates.length > 0
+          ? 'تم تحديث أسعار SAR و USD لعدن بنجاح'
+          : 'لم يتم العثور على أسعار صالحة في المصدر',
+        updates,
         extractedPrices: {
-          SAR: { buy: sarBuyPrice, sell: sarSellPrice },
-          USD: { buy: usdBuyPrice, sell: usdSellPrice }
+          SAR: sarRate ? { buy: sarRate.buy, sell: sarRate.sell, method: sarRate.method } : null,
+          USD: usdRate ? { buy: usdRate.buy, sell: usdRate.sell, method: usdRate.method } : null,
         },
         timestamp: new Date().toISOString(),
-        source: 'ye-rial.com/aden (محسن)',
-        version: '2.0 - Enhanced'
+        source: TARGET_URL,
+        version: '3.0 - Semantic + JSON-LD',
       }),
-      { 
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+      {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: updates.length > 0 ? 200 : 422,
       }
     )
-
   } catch (error) {
-    console.error('❌ خطأ في تحديث أسعار SAR و USD المحسن:', error)
+    console.error('❌ خطأ في تحديث أسعار SAR و USD لعدن:', error)
     return new Response(
-      JSON.stringify({ 
-        success: false, 
+      JSON.stringify({
+        success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
         timestamp: new Date().toISOString(),
-        source: 'ye-rial.com/aden (محسن)'
+        source: TARGET_URL,
       }),
-      { 
+      {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 500
+        status: 500,
       }
     )
   }

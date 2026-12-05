@@ -18,21 +18,36 @@ serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     )
 
-    console.log('بدء التحديث التلقائي المجدول لأسعار SAR و USD من ye-rial.com/aden')
+    console.log('بدء التحديث التلقائي المجدول لأسعار عدن وصنعاء من ye-rial.com/currencies/')
 
-    // استدعاء دالة تحديث SAR و USD
+    // استدعاء دالة تحديث SAR و USD لعدن
     const { data: sarData, error: sarError } = await supabaseClient.functions.invoke('update-sar-prices', {
       body: { 
         scheduled: true, 
-        source: 'ye-rial.com/aden',
+        source: 'ye-rial.com/currencies/aden',
         timestamp: new Date().toISOString()
       }
     })
 
     if (sarError) {
-      console.error('خطأ في التحديث المجدول لـ SAR/USD:', sarError)
+      console.error('خطأ في التحديث المجدول لـ SAR/USD (عدن):', sarError)
     } else {
-      console.log('تم التحديث المجدول لـ SAR/USD بنجاح:', sarData)
+      console.log('تم التحديث المجدول لـ SAR/USD (عدن) بنجاح:', sarData)
+    }
+
+    // استدعاء دالة تحديث SAR و USD لصنعاء
+    const { data: sanaaData, error: sanaaError } = await supabaseClient.functions.invoke('update-sanaa-rates-from-khbr', {
+      body: {
+        scheduled: true,
+        source: 'ye-rial.com/currencies/sanaa',
+        timestamp: new Date().toISOString()
+      }
+    })
+
+    if (sanaaError) {
+      console.error('خطأ في التحديث المجدول لـ SAR/USD (صنعاء):', sanaaError)
+    } else {
+      console.log('تم التحديث المجدول لـ SAR/USD (صنعاء) بنجاح:', sanaaData)
     }
 
     // استدعاء دالة تحديث EGP من الموقع الجديد
@@ -66,7 +81,8 @@ serve(async (req) => {
     }
 
     const results = {
-      sar_usd: sarData,
+      sar_usd_aden: sarData,
+      sar_usd_sanaa: sanaaData,
       egp: egpData,
       aed: aedData,
       timestamp: new Date().toISOString(),
