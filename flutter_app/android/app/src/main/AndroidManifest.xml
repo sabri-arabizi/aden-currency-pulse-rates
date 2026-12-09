@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- إذن الإنترنت (مطلوب في بناء release لجلب الأسعار). -->
+    <!-- إذن الإنترنت وحالة الشبكة (مطلوب لجلب الأسعار وتهيئة Unity Ads). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
         android:label="اسعار الصرف اليمن"
         android:name="${applicationName}"

@@ -76,7 +76,11 @@ class UnityAdsService implements AdsService {
   final ValueNotifier<bool> initializedNotifier = ValueNotifier<bool>(false);
 
   bool _initialized = false;
-  Completer<bool>? _initCompleter;
+  bool _isInitializing = false;
+  int _initRetryCount = 0;
+  static const int _maxInitRetries = 3;
+  static const Duration _initRetryDelay = Duration(seconds: 15);
+  Timer? _initRetryTimer;
 
   bool _isInterstitialReady = false;
   bool _isInterstitialLoading = false;
@@ -99,21 +103,16 @@ class UnityAdsService implements AdsService {
       debugPrint('[UnityAds][Init] Platform not supported, skipping init.');
       return;
     }
-    if (_initialized) {
-      debugPrint('[UnityAds][Init] Already initialized, skipping.');
-      return;
-    }
-    if (_initCompleter != null) {
-      debugPrint('[UnityAds][Init] Initialization already in progress...');
-      await _initCompleter!.future;
+    if (_initialized || _isInitializing) {
+      debugPrint(
+        '[UnityAds][Init] Already initialized=$_initialized, initializing=$_isInitializing',
+      );
       return;
     }
 
-    final completer = Completer<bool>();
-    _initCompleter = completer;
-
+    _isInitializing = true;
     debugPrint(
-      '[UnityAds][Init] Starting init (gameId: ${AppConstants.unityGameId}, '
+      '[UnityAds][Init] 🚀 Starting init (gameId: ${AppConstants.unityGameId}, '
       'testMode: ${AppConstants.unityTestMode})',
     );
 
@@ -123,31 +122,49 @@ class UnityAdsService implements AdsService {
         testMode: AppConstants.unityTestMode,
         onComplete: () {
           _initialized = true;
+          _isInitializing = false;
+          _initRetryCount = 0;
+          _initRetryTimer?.cancel();
           initializedNotifier.value = true;
-          debugPrint('[UnityAds][Init] Complete!');
-          if (!completer.isCompleted) completer.complete(true);
+          debugPrint('[UnityAds][Init] ✅ Complete!');
 
           // تحميل الإعلان البيني مسبقاً فور اكتمال التهيئة ليكون جاهزاً لأول تفاعل.
           unawaited(loadInterstitial());
         },
         onFailed: (error, message) {
           _initialized = false;
+          _isInitializing = false;
           initializedNotifier.value = false;
-          debugPrint('[UnityAds][Init][Failed] error=$error, message=$message');
-          if (!completer.isCompleted) completer.complete(false);
+          debugPrint('[UnityAds][Init][Failed] ❌ error=$error, message=$message');
+          _scheduleInitRetry();
         },
       );
-
-      await completer.future
-          .timeout(const Duration(seconds: 10), onTimeout: () {
-        debugPrint('[UnityAds][Init][Failed] Timed out after 10s');
-        return false;
-      });
     } catch (e) {
-      debugPrint('[UnityAds][Init][Failed] Exception: $e');
-    } finally {
-      _initCompleter = null;
+      _isInitializing = false;
+      debugPrint('[UnityAds][Init][Failed] ❌ Exception: $e');
+      _scheduleInitRetry();
     }
+  }
+
+  /// جدولة إعادة محاولة التهيئة تلقائياً عند فشل الشبكة حتى تعود الإعلانات فور تحسّن الاتصال.
+  void _scheduleInitRetry() {
+    if (_initialized || _initRetryCount >= _maxInitRetries) {
+      debugPrint(
+        '[UnityAds][Init] 🛑 Stopped auto-retry (count=$_initRetryCount/$_maxInitRetries)',
+      );
+      return;
+    }
+    _initRetryTimer?.cancel();
+    _initRetryCount++;
+    debugPrint(
+      '[UnityAds][Init] 🔄 Scheduling init retry $_initRetryCount/$_maxInitRetries '
+      'in ${_initRetryDelay.inSeconds}s...',
+    );
+    _initRetryTimer = Timer(_initRetryDelay, () {
+      if (!_initialized && !_isInitializing) {
+        unawaited(init());
+      }
+    });
   }
 
   @override
@@ -216,7 +233,9 @@ class UnityAdsService implements AdsService {
     if (!_isSupported) return false;
     if (!_initialized) {
       debugPrint('[UnityAds][Show] Skipped ($trigger): SDK not initialized.');
-      unawaited(init());
+      if (!_isInitializing) {
+        unawaited(init());
+      }
       return false;
     }
     if (_isShowingAd) {
@@ -247,37 +266,39 @@ class UnityAdsService implements AdsService {
       return false;
     }
 
-    // استهلاك الإعلان الجاهز ومنع الاستدعاء المتكرر.
+    // استهلاك الإعلان الجاهز ومنع الاستدعاء المتكرر (لا نُفعّل Cooldown إلا عند العرض الفعلي).
     _isInterstitialReady = false;
     _isShowingAd = true;
-    _lastInterstitialShownAt = DateTime.now();
-    _interactionsSinceLastAd = 0;
 
-    debugPrint('[UnityAds][Show] Showing $placementId (trigger: $trigger)');
+    debugPrint('[UnityAds][Show] 🎬 Showing $placementId (trigger: $trigger)');
 
     try {
       await UnityAds.showVideoAd(
         placementId: placementId,
         onStart: (id) {
-          debugPrint('[UnityAds][Show] Started ($id)');
+          debugPrint('[UnityAds][Show] ▶️ Started ($id)');
         },
         onClick: (id) {
-          debugPrint('[UnityAds][Show] Clicked ($id)');
+          debugPrint('[UnityAds][Show] 👆 Clicked ($id)');
         },
         onComplete: (id) {
           _isShowingAd = false;
-          debugPrint('[UnityAds][Show] Complete ($id) -> reloading next ad');
+          _lastInterstitialShownAt = DateTime.now();
+          _interactionsSinceLastAd = 0;
+          debugPrint('[UnityAds][Show] ✅ Complete ($id) -> reloading next ad');
           unawaited(loadInterstitial());
         },
         onSkipped: (id) {
           _isShowingAd = false;
-          debugPrint('[UnityAds][Show] Skipped ($id) -> reloading next ad');
+          _lastInterstitialShownAt = DateTime.now();
+          _interactionsSinceLastAd = 0;
+          debugPrint('[UnityAds][Show] ⏭️ Skipped ($id) -> reloading next ad');
           unawaited(loadInterstitial());
         },
         onFailed: (id, error, message) {
           _isShowingAd = false;
           debugPrint(
-            '[UnityAds][Show][Failed] ($id) error=$error, message=$message -> reloading',
+            '[UnityAds][Show][Failed] ❌ ($id) error=$error, message=$message -> reloading',
           );
           unawaited(loadInterstitial());
         },
@@ -285,7 +306,7 @@ class UnityAdsService implements AdsService {
       return true;
     } catch (e) {
       _isShowingAd = false;
-      debugPrint('[UnityAds][Show][Failed] ($placementId) Exception: $e');
+      debugPrint('[UnityAds][Show][Failed] ❌ ($placementId) Exception: $e');
       unawaited(loadInterstitial());
       return false;
     }
@@ -356,8 +377,40 @@ class UnityBannerAdWidget extends ConsumerStatefulWidget {
 }
 
 class _UnityBannerAdWidgetState extends ConsumerState<UnityBannerAdWidget> {
+  static const int _maxRetries = 3;
+  static const Duration _retryDelay = Duration(seconds: 15);
+
   bool _isLoaded = false;
   bool _hasFailed = false;
+  int _retryCount = 0;
+  Timer? _retryTimer;
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleRetry() {
+    if (_retryCount >= _maxRetries) {
+      debugPrint(
+        '[UnityAds][Banner] 🛑 Reached max retries ($_maxRetries), stopping.',
+      );
+      return;
+    }
+    _retryTimer?.cancel();
+    _retryTimer = Timer(_retryDelay, () {
+      if (!mounted) return;
+      debugPrint(
+        '[UnityAds][Banner] 🔄 Retrying banner load '
+        '(attempt ${_retryCount + 1}/$_maxRetries)...',
+      );
+      setState(() {
+        _retryCount++;
+        _hasFailed = false;
+      });
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -377,34 +430,41 @@ class _UnityBannerAdWidgetState extends ConsumerState<UnityBannerAdWidget> {
             width: double.infinity,
             alignment: Alignment.center,
             padding: EdgeInsets.symmetric(vertical: _isLoaded ? 4 : 0),
-            child: UnityBannerAd(
-              key: const ValueKey(AppConstants.unityBannerPlacement),
-              placementId: AppConstants.unityBannerPlacement,
-              size: BannerSize.standard,
-              onLoad: (placementId) {
-                debugPrint('[UnityAds][Banner] Loaded ($placementId)');
-                if (mounted && !_isLoaded) {
-                  setState(() => _isLoaded = true);
-                }
-              },
-              onShown: (placementId) {
-                debugPrint('[UnityAds][Banner] Shown ($placementId)');
-              },
-              onClick: (placementId) {
-                debugPrint('[UnityAds][Banner] Clicked ($placementId)');
-              },
-              onFailed: (placementId, error, message) {
-                debugPrint(
-                  '[UnityAds][Banner][Failed] ($placementId) '
-                  'error=$error, message=$message',
-                );
-                if (mounted) {
-                  setState(() {
-                    _isLoaded = false;
-                    _hasFailed = true;
-                  });
-                }
-              },
+            child: SizedBox(
+              width: BannerSize.standard.width.toDouble(),
+              height: BannerSize.standard.height.toDouble(),
+              child: UnityBannerAd(
+                key: ValueKey('${AppConstants.unityBannerPlacement}_$_retryCount'),
+                placementId: AppConstants.unityBannerPlacement,
+                size: BannerSize.standard,
+                onLoad: (placementId) {
+                  debugPrint('[UnityAds][Banner] ✅ Loaded ($placementId)');
+                  if (mounted && !_isLoaded) {
+                    setState(() => _isLoaded = true);
+                  }
+                },
+                onShown: (placementId) {
+                  debugPrint(
+                    '[UnityAds][Banner] 👁️ Shown / Impression ($placementId)',
+                  );
+                },
+                onClick: (placementId) {
+                  debugPrint('[UnityAds][Banner] 👆 Clicked ($placementId)');
+                },
+                onFailed: (placementId, error, message) {
+                  debugPrint(
+                    '[UnityAds][Banner][Failed] ❌ ($placementId) '
+                    'error=$error, message=$message',
+                  );
+                  if (mounted) {
+                    setState(() {
+                      _isLoaded = false;
+                      _hasFailed = true;
+                    });
+                    _scheduleRetry();
+                  }
+                },
+              ),
             ),
           ),
         );
